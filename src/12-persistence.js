@@ -224,6 +224,123 @@ function downloadResults(fmt){
   track('export_results_' + fmt);
 }
 
+// ── Modernization plan: exportable Markdown deliverable built from the
+// detected model only. Deterministic (same files → same plan), evidence-backed,
+// same transparent risk formula as the Executive summary. No invention: every
+// unknown is listed as a question to close, never guessed away.
+function modernizationPlanMD(){
+  const m = getModel();
+  const byT = t => [...m.nodes.values()].filter(n => n.type === t);
+  const nm = id => { const n = m.nodes.get(id); return n ? n.name : id; };
+  const mdEsc = s => String(s).replace(/\|/g, '\\|').replace(/`/g, "'");
+  const deadDsAll = (m.dead && m.dead.datasets) || [];
+  const deadCpyAll = (m.dead && m.dead.copybooks) || [];
+  const missingCpy = m.warnings.filter(w => w.includes('not uploaded')).length;
+  const unknownDs = m.edges.filter(e => e.k === 'unknown').length;
+  const dynCalls = m.unknownCalls.length;
+  const ext = byT('xpgm').length;
+  const tblN = byT('tbl');
+  const riskPts = deadDsAll.length*2 + deadCpyAll.length + missingCpy*3 + dynCalls*2 + unknownDs + ext + tblN.length;
+  const riskLvl = riskPts >= 15 ? 'HIGH' : riskPts >= 5 ? 'MEDIUM' : 'LOW';
+  const L = [];
+  L.push('# Reforge — modernization plan');
+  L.push('');
+  L.push('_Generated ' + new Date().toISOString() + ' from ' + state.files.length + ' uploaded file(s). Offline analysis: every statement below comes from the detected relations (evidence: file + line). Deterministic output — same files, same plan._');
+  L.push('');
+  L.push('## 1. System inventory');
+  L.push('');
+  L.push('| Jobs | Steps | Programs | Copybooks | Datasets | DB2 tables | Relations |');
+  L.push('|---|---|---|---|---|---|---|');
+  L.push('| ' + byT('job').length + ' | ' + byT('step').length + ' | ' + byT('prog').length + ' | ' + byT('cpy').length + ' | ' + byT('ds').length + ' | ' + tblN.length + ' | ' + m.edges.length + ' |');
+  L.push('');
+  L.push('## 2. Consolidated risk: **' + riskLvl + '** (' + riskPts + ' pt' + (riskPts !== 1 ? 's' : '') + ')');
+  L.push('');
+  L.push('Transparent scoring: dead dataset +2 · unused copybook +1 · missing copybook +3 · dynamic CALL +2 · unclear dataset usage +1 · external program +1 · DB2 table +1. HIGH ≥ 15, MEDIUM ≥ 5. Signals cover exactly the uploaded files — nothing more, nothing less.');
+  L.push('');
+  L.push('| Signal | Count | Points |');
+  L.push('|---|---|---|');
+  L.push('| Dead dataset candidates | ' + deadDsAll.length + ' | ' + deadDsAll.length*2 + ' |');
+  L.push('| Unused copybooks | ' + deadCpyAll.length + ' | ' + deadCpyAll.length + ' |');
+  L.push('| Missing copybooks (not uploaded) | ' + missingCpy + ' | ' + missingCpy*3 + ' |');
+  L.push('| Dynamic CALLs (unresolved target) | ' + dynCalls + ' | ' + dynCalls*2 + ' |');
+  L.push('| Unclear dataset usages | ' + unknownDs + ' | ' + unknownDs + ' |');
+  L.push('| External programs (not uploaded) | ' + ext + ' | ' + ext + ' |');
+  L.push('| DB2 tables | ' + tblN.length + ' | ' + tblN.length + ' |');
+  L.push('');
+  const spof = byT('ds').map(n => ({ name: n.name, r: (m.rev[n.id] || []).filter(e => e.k === 'read') }))
+    .filter(x => x.r.length >= 3).sort((a, b) => b.r.length - a.r.length);
+  L.push('## 3. Single points of failure');
+  L.push('');
+  if (spof.length){
+    spof.forEach(s => {
+      L.push('- **' + mdEsc(s.name) + '** — read by ' + s.r.length + ' job(s): ' + s.r.map(e => mdEsc(nm(e.f))).join(', ') + '. A change there touches the whole chain; regression-test these jobs together.');
+    });
+  } else {
+    L.push('None detected (no dataset read by 3+ jobs in this set).');
+  }
+  L.push('');
+  L.push('## 4. Recompile map (copybook → programs → jobs)');
+  L.push('');
+  const cpys = byT('cpy');
+  if (cpys.length){
+    cpys.forEach(c => {
+      const imp = impact(m, c.id);
+      const progs = imp.up.direct.filter(x => x.id.startsWith('prog|'));
+      const jobs = imp.up.indirect.filter(x => x.id.startsWith('job|'));
+      L.push('- **' + mdEsc(c.name) + '** → recompile: ' + (progs.length ? progs.map(x => mdEsc(nm(x.id)) + ' (' + x.conf + ')').join(', ') : '_no uploaded program found_')
+        + (jobs.length ? ' → regression-test job(s): ' + jobs.map(x => mdEsc(nm(x.id))).join(', ') : ''));
+    });
+    L.push('');
+    L.push('_Confidence follows the weakest link on the path (certain / probable). Verify each with the evidence lines in the app (Data view)._');
+  } else {
+    L.push('No copybook in this set — record layouts are inline; recompile scope = the changed program itself.');
+  }
+  L.push('');
+  L.push('## 5. Dead-code candidates — questions, not facts');
+  L.push('');
+  if (deadDsAll.length || deadCpyAll.length){
+    deadDsAll.forEach(d => L.push('- Dataset `' + mdEsc(d) + '`: written, never read **in this set** — the reader may exist in a job not uploaded. Cross-check the whole system before any deletion.'));
+    deadCpyAll.forEach(c => L.push('- Copybook `' + mdEsc(c) + '`: never COPYed by an uploaded program.'));
+  } else {
+    L.push('None detected in this set.');
+  }
+  L.push('');
+  L.push('## 6. Unknowns to close before modernization');
+  L.push('');
+  const unk = [];
+  if (ext) unk.push('External program(s) not uploaded (' + ext + '): ' + byT('xpgm').map(n => '`' + mdEsc(n.name) + '`').join(', ') + ' — their behavior is unknown to this analysis.');
+  if (missingCpy) unk.push('Copybook reference(s) not uploaded (' + missingCpy + ') — the map is partial until they are added.');
+  if (dynCalls) unk.push('Dynamic CALL target(s) unresolved (' + dynCalls + ') — check the flagged sites; targets computed at run time cannot be resolved offline.');
+  if (unknownDs) unk.push('Dataset usage(s) unclear (' + unknownDs + ') — no DISP direction and no matching program I/O verb.');
+  if (tblN.length) unk.push('DB2 dependency: table(s) ' + tblN.map(n => '`' + mdEsc(n.name) + '`').join(', ') + ' — data access lives outside the file set (read by applications not uploaded).');
+  L.push(unk.length ? unk.map(u => '- ' + u).join('\n') : 'None — every detected signal is clear.');
+  L.push('');
+  L.push('## 7. Suggested first wave');
+  L.push('');
+  const called = byT('prog').map(n => ({ name: n.name, fans: (m.rev[n.id] || []).filter(e => e.k === 'exec' || e.k === 'call').length }))
+    .sort((a, b) => a.fans - b.fans);
+  L.push('1. Complete the map: upload the missing copybooks and cataloged PROCs listed in §6.');
+  L.push('2. Import job logs (SDSF/SAR export) to confirm real execution paths and return codes — conditions are evaluated only against an observed run.');
+  L.push('3. Pilot the COBOL → Python translation on a low-fan-in program' + (called.length ? ' — candidate: `' + mdEsc(called[0].name) + '` (' + called[0].fans + ' detected caller(s))' : '') + '. Review the line-by-line status report and the execution-safety check before running anything.');
+  L.push('4. Sequence recompiles per §4, regression-test the jobs listed per copybook.');
+  L.push('');
+  L.push('---');
+  L.push('');
+  L.push('_Limits (documented, not hidden): the analysis covers exactly the files uploaded for this run. Scheduler order is CERTAIN only when a .sched export is imported; JCL conditions are evaluated only from an uploaded job log; renamed entities appear as removed + added. Verify with the evidence lines shown in the app._');
+  L.push('');
+  return L.join('\n');
+}
+function downloadModernizationPlan(){
+  if (!state.files.length) return;
+  const blob = new Blob([modernizationPlanMD()], { type: 'text/markdown' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'reforge-modernization-plan.md';
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  track('export_modernization_plan');
+}
+
 // ── Control report: standalone HTML document for audit — inventory,
 // findings by severity, relation confidence, honest coverage ──
 function controlReportHTML(){

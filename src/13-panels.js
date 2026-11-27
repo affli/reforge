@@ -201,43 +201,7 @@ const PANELS = {
     const parseWarns = state.files.reduce((a,f)=>a+(f.parsed.warnings||[]).length,0);
     const jobNames = byT('job').map(n=>n.name).join(', ') || 'none';
     const progNames = byT('prog').map(n=>n.name).join(', ') || 'none';
-    // ── Executive summary: headline figure + transparent risk score + SPOF + priorities ──
-    // Pure aggregation of already-detected signals; every point is counted from a
-    // named counter, the thresholds are fixed and shown. No invention, no fuzz.
-    const dsN = byT('ds'), tblN = byT('tbl');
-    const deadDsAll = (m.dead && m.dead.datasets) || [];
-    const deadCpyAll = (m.dead && m.dead.copybooks) || [];
-    const readCt = n => (m.rev[n.id]||[]).filter(e=>e.k==='read').length;
-    const spof = dsN.map(n=>({name:n.name, r:readCt(n)})).filter(x=>x.r>=3).sort((a,b)=>b.r-a.r).slice(0,3);
-    const riskPts = deadDsAll.length*2 + deadCpyAll.length + missingCpy*3 + dynCalls*2 + unknownDs + ext + tblN.length;
-    const risk = riskPts>=15 ? {lvl:'HIGH',col:'var(--red)'} : riskPts>=5 ? {lvl:'MEDIUM',col:'var(--yellow)'} : {lvl:'LOW',col:'var(--green)'};
-    const chip = (v,l) => `<div class="stat" style="flex:1;min-width:88px"><b>${v}</b><span>${l}</span></div>`;
-    const prio = [];
-    if (missingCpy) prio.push(['Copybooks referenced but not uploaded — the map is partial until they are added.','copybooks']);
-    if (dynCalls) prio.push(['Dynamic CALL target(s) unresolved — check the flag sites before any refactor.','flow']);
-    if (deadDsAll.length) prio.push(['Dataset(s) written but never read in this set — dead code candidates, verify before deleting.','data']);
-    if (spof.length) prio.push([`${spof[0].name} is read by ${spof[0].r} job(s) — a change there touches the whole chain. Run the impact analysis.`,'impact']);
-    if (ext) prio.push(['External program(s) not uploaded — their behavior is unknown to the analysis.','programs']);
-    if (unknownDs) prio.push(['Dataset usage(s) unclear (no DISP, no matching program)','lineage']);
-    if (tblN.length) prio.push([`DB2 dependency: ${tblN.length} table(s) — data access lives outside the file set.`,'db2']);
-    const prioHTML = prio.length ? prio.slice(0,5).map(([t,v]) =>
-      `<li style="cursor:pointer" onclick="switchSub('${v}')">${esc(t)}</li>`).join('')
-      : '<li><span class="ok">✓ No action required — every detected signal is clear.</span></li>';
-    const exec = `<div class="card" style="max-width:760px;border-left:3px solid ${risk.col}">
-      <h3>🎯 Executive summary</h3>
-      <p style="font-size:15px;line-height:1.5;margin-bottom:10px">This system runs <b class="mono" style="color:var(--text)">${byT('job').length}</b> job(s) and <b class="mono" style="color:var(--text)">${byT('prog').length}</b> COBOL program(s) over <b class="mono" style="color:var(--text)">${dsN.length}</b> dataset(s).
-      Consolidated modernization risk: <b class="mono" style="color:${risk.col}">${risk.lvl}</b> <span class="note">(${riskPts} pt${riskPts>1?'s':''})</span></p>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">
-        ${chip(byT('job').length,'Jobs')}${chip(byT('prog').length,'Programs')}${chip(dsN.length,'Datasets')}
-        ${chip(byT('cpy').length,'Copybooks')}${chip(tblN.length,'DB2 tables')}${chip(m.edges.length,'Relations')}
-      </div>
-      ${spof.length ? `<p class="note" style="margin-bottom:8px"><b style="color:var(--text)">Single points of failure:</b> ${spof.map(s=>`<span class="mono">${esc(s.name)}</span> (${s.r} reader job${s.r>1?'s':''})`).join(' · ')}</p>` : ''}
-      <p class="note" style="margin-bottom:4px"><b style="color:var(--text)">Start here:</b></p>
-      <ul style="margin:0 0 4px 18px;font-size:13px;color:var(--text2);line-height:1.7">${prioHTML}</ul>
-      <p class="note">Scoring is transparent: dead dataset +2, unused copybook +1, missing copybook +3, dynamic CALL +2, unclear dataset +1, external program +1, DB2 table +1. HIGH ≥ 15, MEDIUM ≥ 5. Signals come only from the code you uploaded — the map covers exactly what was analyzed, nothing more, nothing less.</p>
-    </div>`;
-    return `${exec}
-    ${summaryStoryHTML()}}
+    return `${summaryStoryHTML()}
     <div class="grid2" style="max-width:760px">
       <div class="card"><h3>System overview</h3>
         <p class="note" style="font-size:13px;line-height:1.6;color:var(--text2)">
@@ -266,6 +230,7 @@ const PANELS = {
       <button class="analyze-btn" style="width:auto;margin-left:8px" onclick="downloadResults('csv')">📊 Relations CSV</button>
       <button class="analyze-btn" style="width:auto;margin-left:8px" onclick="downloadResults('md')">📝 Markdown report</button>
       <button class="analyze-btn" style="width:auto;margin-left:8px" onclick="downloadControlReport()">📋 Control report (HTML)</button>
+      <button class="analyze-btn" style="width:auto;margin-left:8px;background:var(--grad);color:#fff;border:none" onclick="downloadModernizationPlan()">🎯 Modernization plan (Markdown)</button>
     </div>`;
   },
 
