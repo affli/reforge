@@ -219,7 +219,7 @@
 // ── Navigation: 4 groups instead of 13 flat tabs ──
 const NAV = [
   { id:'explore',   icon:'🗺', label:'Explore',   subs:[ {id:'map',label:'System Map'}, {id:'flow',label:'Flow'}, {id:'programs',label:'Programs'}, {id:'data',label:'Data'} ] },
-  { id:'analyze',   icon:'🔬', label:'Analyze',  subs:[ {id:'impact',label:'Impact'}, {id:'lineage',label:'Data Lineage'}, {id:'db2',label:'DB2 / SQL'}, {id:'summary',label:'Summary'}, {id:'delta',label:'Version Diff'}, {id:'history',label:'History'} ] },
+  { id:'analyze',   icon:'🔬', label:'Analyze',  subs:[ {id:'impact',label:'Impact'}, {id:'lineage',label:'Data Lineage'}, {id:'db2',label:'DB2 / SQL'}, {id:'summary',label:'Summary'}, {id:'ask',label:'Ask the system',hot:true}, {id:'delta',label:'Version Diff'}, {id:'history',label:'History'} ] },
   { id:'modernize', icon:'⚡', label:'Modernize', subs:[ {id:'python',label:'COBOL → Python',hot:true}, {id:'ai',label:'AI Explain',hot:true} ] },
   { id:'tech',      icon:'🛠', label:'Tech',      subs:[ {id:'source',label:'Source'}, {id:'copybooks',label:'Copybooks'}, {id:'debug',label:'Debug'} ] },
 ];
@@ -6746,7 +6746,43 @@ const PANELS = {
     const parseWarns = state.files.reduce((a,f)=>a+(f.parsed.warnings||[]).length,0);
     const jobNames = byT('job').map(n=>n.name).join(', ') || 'none';
     const progNames = byT('prog').map(n=>n.name).join(', ') || 'none';
-    return `${summaryStoryHTML()}
+    // ── Executive summary: headline figure + transparent risk score + SPOF + priorities ──
+    // Pure aggregation of already-detected signals; every point is counted from a
+    // named counter, the thresholds are fixed and shown. No invention, no fuzz.
+    const dsN = byT('ds'), tblN = byT('tbl');
+    const deadDsAll = (m.dead && m.dead.datasets) || [];
+    const deadCpyAll = (m.dead && m.dead.copybooks) || [];
+    const readCt = n => (m.rev[n.id]||[]).filter(e=>e.k==='read').length;
+    const spof = dsN.map(n=>({name:n.name, r:readCt(n)})).filter(x=>x.r>=3).sort((a,b)=>b.r-a.r).slice(0,3);
+    const riskPts = deadDsAll.length*2 + deadCpyAll.length + missingCpy*3 + dynCalls*2 + unknownDs + ext + tblN.length;
+    const risk = riskPts>=15 ? {lvl:'HIGH',col:'var(--red)'} : riskPts>=5 ? {lvl:'MEDIUM',col:'var(--yellow)'} : {lvl:'LOW',col:'var(--green)'};
+    const chip = (v,l) => `<div class="stat" style="flex:1;min-width:88px"><b>${v}</b><span>${l}</span></div>`;
+    const prio = [];
+    if (missingCpy) prio.push(['Copybooks referenced but not uploaded — the map is partial until they are added.','copybooks']);
+    if (dynCalls) prio.push(['Dynamic CALL target(s) unresolved — check the flag sites before any refactor.','flow']);
+    if (deadDsAll.length) prio.push(['Dataset(s) written but never read in this set — dead code candidates, verify before deleting.','data']);
+    if (spof.length) prio.push([`${spof[0].name} is read by ${spof[0].r} job(s) — a change there touches the whole chain. Run the impact analysis.`,'impact']);
+    if (ext) prio.push(['External program(s) not uploaded — their behavior is unknown to the analysis.','programs']);
+    if (unknownDs) prio.push(['Dataset usage(s) unclear (no DISP, no matching program)','lineage']);
+    if (tblN.length) prio.push([`DB2 dependency: ${tblN.length} table(s) — data access lives outside the file set.`,'db2']);
+    const prioHTML = prio.length ? prio.slice(0,5).map(([t,v]) =>
+      `<li style="cursor:pointer" onclick="switchSub('${v}')">${esc(t)}</li>`).join('')
+      : '<li><span class="ok">✓ No action required — every detected signal is clear.</span></li>';
+    const exec = `<div class="card" style="max-width:760px;border-left:3px solid ${risk.col}">
+      <h3>🎯 Executive summary</h3>
+      <p style="font-size:15px;line-height:1.5;margin-bottom:10px">This system runs <b class="mono" style="color:var(--text)">${byT('job').length}</b> job(s) and <b class="mono" style="color:var(--text)">${byT('prog').length}</b> COBOL program(s) over <b class="mono" style="color:var(--text)">${dsN.length}</b> dataset(s).
+      Consolidated modernization risk: <b class="mono" style="color:${risk.col}">${risk.lvl}</b> <span class="note">(${riskPts} pt${riskPts>1?'s':''})</span></p>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">
+        ${chip(byT('job').length,'Jobs')}${chip(byT('prog').length,'Programs')}${chip(dsN.length,'Datasets')}
+        ${chip(byT('cpy').length,'Copybooks')}${chip(tblN.length,'DB2 tables')}${chip(m.edges.length,'Relations')}
+      </div>
+      ${spof.length ? `<p class="note" style="margin-bottom:8px"><b style="color:var(--text)">Single points of failure:</b> ${spof.map(s=>`<span class="mono">${esc(s.name)}</span> (${s.r} reader job${s.r>1?'s':''})`).join(' · ')}</p>` : ''}
+      <p class="note" style="margin-bottom:4px"><b style="color:var(--text)">Start here:</b></p>
+      <ul style="margin:0 0 4px 18px;font-size:13px;color:var(--text2);line-height:1.7">${prioHTML}</ul>
+      <p class="note">Scoring is transparent: dead dataset +2, unused copybook +1, missing copybook +3, dynamic CALL +2, unclear dataset +1, external program +1, DB2 table +1. HIGH ≥ 15, MEDIUM ≥ 5. Signals come only from the code you uploaded — the map covers exactly what was analyzed, nothing more, nothing less.</p>
+    </div>`;
+    return `${exec}
+    ${summaryStoryHTML()}}
     <div class="grid2" style="max-width:760px">
       <div class="card"><h3>System overview</h3>
         <p class="note" style="font-size:13px;line-height:1.6;color:var(--text2)">
@@ -6777,6 +6813,20 @@ const PANELS = {
       <button class="analyze-btn" style="width:auto;margin-left:8px" onclick="downloadControlReport()">📋 Control report (HTML)</button>
       <button class="analyze-btn" style="width:auto;margin-left:8px;background:var(--grad);color:#fff;border:none" onclick="downloadModernizationPlan()">🎯 Modernization plan (Markdown)</button>
     </div>`;
+  },
+
+  ask: () => {
+    const examples = ['who reads PAYROLL.MASTER', 'who writes BANK.CUST.MSTR', 'what breaks if I change PAYREC', 'dead code', 'orphan programs'];
+    return `<div class="card" style="max-width:760px"><h3>💬 Ask the system</h3>
+      <p class="note" style="font-size:13px;line-height:1.6;color:var(--text2)">Ask in plain language about what the analysis detected. Answers are computed from the model only — evidence line included, confidence shown, nothing invented. 100% local: no network call.</p>
+      <div style="display:flex;gap:8px;margin-top:8px">
+        <input id="askInput" placeholder="e.g. who reads PAYROLL.MASTER?" style="flex:1;background:var(--bg3);border:1px solid var(--border2);color:var(--text);border-radius:6px;padding:8px 10px;font-size:13px" onkeydown="if(event.key==='Enter')askSystem()">
+        <button class="analyze-btn" style="width:auto" onclick="askSystem()">Ask</button>
+      </div>
+      <p class="note" style="margin-top:8px">Try: ${examples.map(x => `<span class="mono pill" style="cursor:pointer;border:1px solid var(--border2)" onclick="document.getElementById('askInput').value='${x}';askSystem()">${esc(x)}</span>`).join(' ')}</p>
+      ${state.files.length ? '' : '<p class="note" style="margin-top:8px;color:var(--yellow)">⚠ No system loaded — load files (or the sample system) first.</p>'}
+    </div>
+    <div id="askOut" style="max-width:760px;margin-top:12px">${state._askHtml || ''}</div>`;
   },
 
   history: () => {
@@ -7023,6 +7073,120 @@ function renderContent(){
 }
 
 // ══════════════════ 7. NAVIGATION ══════════════════
+
+// ══════════════════ ASK THE SYSTEM ══════════════════
+// Plain-language questions answered from the detected model only.
+// Deterministic keyword/intent matcher — no AI call, no invention:
+// every answer line carries its evidence (file + line) and confidence.
+function askSystem(){
+  const inp = document.getElementById('askInput');
+  const out = document.getElementById('askOut');
+  const q = (inp && inp.value || '').trim();
+  if (!q || !out) return;
+  if (!state.files.length){
+    state._askHtml = emptyState('💬','No system loaded','Load files (or the sample system) first, then ask again.');
+    out.innerHTML = state._askHtml;
+    track('ask_noload');
+    return;
+  }
+  state._askHtml = askSystemHTML(q);
+  out.innerHTML = state._askHtml;
+  track('ask');
+}
+
+function askSystemHTML(q){
+  const m = getModel();
+  const byT = t => [...m.nodes.values()].filter(n => n.type === t);
+  const nm = id => { const n = m.nodes.get(id); return n ? n.name : id; };
+  const evLine = e => e.ev && e.ev[0]
+    ? '<span class="note">(' + esc(e.ev[0].file || '?') + ':' + (e.ev[0].ln || '?') + (e.ev[0].note ? ' — ' + esc(e.ev[0].note) : '') + ')</span>'
+    : '';
+  const edgeList = (edges, verb, color, reverse) => edges.length
+    ? edges.map(e => {
+        const a = reverse ? e.t : e.f, b = reverse ? e.f : e.t;
+        return '<div class="log"><span class="mono" style="color:' + color + '">' + esc(nm(a)) + '</span> <span style="color:var(--purple)">—' + verb + '→</span> <span class="mono">' + esc(nm(b)) + '</span> ' + confBadge(e.c) + ' ' + evLine(e) + '</div>';
+      }).join('')
+    : '<p class="note">Nobody detected.</p>';
+  const STOP = ['who','what','the','and','for','does','this','that','how','why','when','where','which','read','reads','write','writes','written','change','changing','changes','impact','break','breaks','dead','code','orphan','orphaned','programs','program','system','about','tell','show','me','list','give','from','with','into','after','before','there','are','was','were','using','used','uses','all','any','get','his','her','its','their','they','them','will','would','should','could','can','did','do','done','made','make','call','calls','called','copy','copies','copied','file','files','dataset','datasets','data','table','tables','master','file','record'];
+  const ql = q.toLowerCase();
+  const tokens = ql.split(/[^a-z0-9@#$._-]+/).filter(w => w.length >= 3 && !STOP.includes(w));
+  const quoted = (ql.match(/["']([^"']+)["']/) || [])[1];
+  let entity = null, bestLen = 0;
+  const nodesArr = [...m.nodes.values()];
+  const consider = (name) => {
+    const nmL = name.toLowerCase();
+    if (quoted){
+      if (nmL === quoted.toLowerCase() || nmL.includes(quoted.toLowerCase())){ return quoted.length; }
+      return 0;
+    }
+    for (const w of tokens){
+      if (nmL.includes(w) && w.length > bestLen){ bestLen = w.length; return w.length; }
+    }
+    return 0;
+  };
+  let bestScore = 0;
+  for (const n of nodesArr){
+    const sc = consider(n.name);
+    if (sc > bestScore){ bestScore = sc; entity = n; }
+  }
+  const head = (t) => '<div class="card" style="margin-bottom:12px"><h3>💬 ' + esc(q) + '</h3>' + t + '</div>';
+  // intents
+  if (/dead|mort|unused|unus|jamais utilis/.test(ql)){
+    const ds = (m.dead && m.dead.datasets) || [];
+    const cp = (m.dead && m.dead.copybooks) || [];
+    return head(
+      '<p class="note">Dead-code candidates — <b>questions, not facts</b>: the consumer may exist in a job not uploaded. Verify before deleting.</p>' +
+      (ds.length ? '<p class="note"><b>Datasets written, never read in this set:</b></p>' + ds.map(d => '<div class="log"><span class="mono">' + esc(d) + '</span></div>').join('') : '') +
+      (cp.length ? '<p class="note"><b>Copybooks never COPYed by an uploaded program:</b></p>' + cp.map(c => '<div class="log"><span class="mono">' + esc(c) + '</span></div>').join('') : '') +
+      (!ds.length && !cp.length ? '<p class="note"><span class="ok">✓ None detected in this set.</span></p>' : '')
+    );
+  }
+  if (/orphan|orphelin|never called|jamais appel|lonely|never execut/.test(ql)){
+    const lonely = byT('prog').filter(n => !(m.rev[n.id] || []).some(e => e.k === 'exec' || e.k === 'call'));
+    return head(
+      '<p class="note">Programs with <b>no detected caller</b> in the uploaded set — possibly dead, possibly scheduled or started elsewhere (CICS START, scheduler). Verify, never conclude.</p>' +
+      (lonely.length ? lonely.map(n => '<div class="log"><span class="mono">' + esc(n.name) + '</span> <span class="note">— no EXEC PGM / CALL found pointing to it</span></div>').join('') : '<p class="note"><span class="ok">✓ Every uploaded program has at least one detected caller.</span></p>')
+    );
+  }
+  if (entity && /impact|break|casse|change|modif|si je|if i |what if/.test(ql)){
+    const imp = impact(m, entity.id);
+    const list = arr => arr.length ? arr.map(x => '<span class="mono">' + esc(nm(x.id)) + '</span> <span class="note">(' + x.conf + ')</span>').join(', ') : '<i>none detected</i>';
+    const direct = imp.up.direct, indirect = imp.up.indirect;
+    return head(
+      '<p class="note">If <b class="mono">' + esc(entity.name) + '</b> changes (' + esc(entity.type) + '), what is touched upstream:</p>' +
+      '<p class="note"><b>Directly:</b> ' + list(direct) + '</p>' +
+      '<p class="note"><b>Indirectly:</b> ' + list(indirect) + '</p>' +
+      ((imp.up.direct.length + imp.up.indirect.length) ? '<p class="note">Confidence follows the weakest link on each path. Regression-test the job(s) and recompile the program(s) listed. Full detail with paths: Impact view.</p>' : '<p class="note">No upstream dependency detected — verify manually before concluding (callers may not be uploaded).</p>')
+    );
+  }
+  if (entity && /writ|écrit|ecrit|update|met .*jour|who feeds|feeds/.test(ql)){
+    const w = (m.rev[entity.id] || []).filter(e => e.k === 'write' || e.k === 'update');
+    return head(
+      '<p class="note"><b class="mono">' + esc(entity.name) + '</b> is written by:</p>' + edgeList(w, 'writes', 'var(--green)', true)
+    );
+  }
+  if (entity && /read|lit|lecture|who uses|used by/.test(ql)){
+    const r = (m.rev[entity.id] || []).filter(e => e.k === 'read');
+    return head(
+      '<p class="note"><b class="mono">' + esc(entity.name) + '</b> is read by:</p>' + edgeList(r, 'reads', 'var(--accent)', true)
+    );
+  }
+  if (entity){
+    const ins = (m.rev[entity.id] || []), outs = (m.fwd[entity.id] || []);
+    const byK = arr => { const o = {}; arr.forEach(e => { o[e.k] = (o[e.k] || 0) + 1; }); return Object.entries(o).map(([k, v]) => k + '×' + v).join(', ') || 'none'; };
+    return head(
+      '<p class="note"><b class="mono">' + esc(entity.name) + '</b> (' + esc(entity.type) + '):</p>' +
+      '<p class="note"><b>Incoming:</b> ' + byK(ins) + ' — <b>Outgoing:</b> ' + byK(outs) + '</p>' +
+      (outs.length ? '<p class="note"><b>Outgoing relations:</b></p>' + outs.slice(0, 12).map(e => '<div class="log"><span class="mono">' + esc(nm(e.f)) + '</span> <span style="color:var(--purple)">—' + esc(e.k) + '→</span> <span class="mono">' + esc(nm(e.t)) + '</span> ' + confBadge(e.c) + ' ' + evLine(e) + '</div>').join('') : '') +
+      '<p class="note">Tip: ask "who reads X", "who writes X" or "what breaks if I change X".</p>'
+    );
+  }
+  return head(
+    '<p class="note">No entity matching this question in the analyzed set.</p>' +
+    '<p class="note">Known entities (' + nodesArr.length + '): ' + nodesArr.slice(0, 15).map(n => '<span class="mono">' + esc(n.name) + '</span>').join(', ') + (nodesArr.length > 15 ? ' …' : '') + '</p>' +
+    '<p class="note">Try: "who reads <i>dataset</i>", "who writes <i>dataset</i>", "what breaks if I change <i>entity</i>", "dead code", "orphan programs".</p>'
+  );
+}
 
 function renderNav(){
   const g = NAV.find(n=>n.id===state.group);
