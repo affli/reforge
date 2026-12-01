@@ -76,7 +76,7 @@ const PANELS = {
         <td>${[...new Set(eds.map(e=>e.k))].filter(k=>['read','write','update','delete','unknown'].includes(k)).map(opBadge).join(' ')||'<span class="pill pill-io">—</span>'}</td>
         <td>${eds.map(e=>esc(nodeLabel(e.f))).join('<br>')||'—'}</td>
         <td>${[...new Set(eds.map(e=>e.c))].map(confBadge).join(' ')}</td>
-        <td class="note">${eds.map(e=>esc((e.ev[0]?e.ev[0].file+' L'+e.ev[0].ln:'')+(e.ev.length>1?' +'+(e.ev.length-1)+' more':''))).join('<br>')}</td></tr>`;
+        <td class="note">${eds.map(e=>evRef(e.ev[0]&&e.ev[0].file, e.ev[0]&&e.ev[0].ln, (e.ev[0]?e.ev[0].file+' L'+e.ev[0].ln:'')+(e.ev.length>1?' +'+(e.ev.length-1)+' more':''))).join('<br>')}</td></tr>`;
       }).join('')}
     </table><p class="note">READ/WRITE is <b>certain</b> when a COBOL SELECT/ASSIGN matches the JCL DDNAME and an I/O verb (OPEN/READ/WRITE/REWRITE) is found, <b>probable</b> from DISP only, <b>unclear</b> when neither is available.</p></div>`;
   },
@@ -96,7 +96,7 @@ const PANELS = {
         <span class="note">(${it.depth===1?'direct':'indirect, depth '+it.depth})</span>
         <div class="note">path: ${it.path.map(p=>esc(p.split('|')[1])).join(' ← ')}</div>
         ${(it.paths && it.paths.length > 1) ? it.paths.slice(1).map((p,pi)=>`<div class="note" style="color:var(--yellow)">alt path ${pi+2}/${it.paths.length}: ${p.path.map(pp=>esc(pp.split('|')[1])).join(' ← ')} ${confBadge(p.conf)}</div>`).join('') : ''}
-        ${it.edge ? `<div class="note">because it ${esc(EDGE_VERB[it.edge.k]||it.edge.k)} — evidence: ${esc(it.edge.ev[0]?it.edge.ev[0].file+' L'+it.edge.ev[0].ln:'n/a')}</div>` : ''}
+        ${it.edge ? `<div class="note">because it ${esc(EDGE_VERB[it.edge.k]||it.edge.k)} — evidence: ${evRef(it.edge.ev[0]&&it.edge.ev[0].file, it.edge.ev[0]&&it.edge.ev[0].ln, it.edge.ev[0]?it.edge.ev[0].file+' L'+it.edge.ev[0].ln:'n/a')}</div>` : ''}
       </div>`;
     };
     const byType = arr => {
@@ -177,7 +177,7 @@ const PANELS = {
       ${tblNodes.map(t=>{
         const eds = m.rev[t.id]||[];
         const progs = [...new Set(eds.map(e=>nodeLabel(e.f)))];
-        return `<tr><td>${esc(t.name)}</td><td>${[...new Set(eds.map(e=>e.k.replace('sql-','').toUpperCase()))].map(o=>`<span class="pill pill-io">${o}</span>`).join(' ')}</td><td>${esc(progs.join(', '))}</td><td class="note">${eds.map(e=>esc((e.ev[0]?e.ev[0].file+' L'+e.ev[0].ln:''))).join('<br>')}</td></tr>`;
+        return `<tr><td>${esc(t.name)}</td><td>${[...new Set(eds.map(e=>e.k.replace('sql-','').toUpperCase()))].map(o=>`<span class="pill pill-io">${o}</span>`).join(' ')}</td><td>${esc(progs.join(', '))}</td><td class="note">${eds.map(e=>evRef(e.ev[0]&&e.ev[0].file, e.ev[0]&&e.ev[0].ln, e.ev[0]?e.ev[0].file+' L'+e.ev[0].ln:'')).join('<br>')}</td></tr>`;
       }).join('')}
     </table></div>`;
     const progCards = state.files.filter(f=>f.lang==='CBL' && f.parsed.cobol && f.parsed.cobol.sql.length).map(f=>{
@@ -284,6 +284,65 @@ const PANELS = {
     <div id="askOut" style="max-width:760px;margin-top:12px">${state._askHtml || ''}</div>`;
   },
 
+  timeline: () => {
+    const runs = [];
+    state.files.forEach(f => {
+      const logs = f.lang === 'JOBLOG' && f.parsed && f.parsed.joblog ? (f.parsed.joblog.logs || []) : [];
+      logs.forEach(l => runs.push({ job: l.job, steps: l.steps || [], jobRc: l.jobRc, file: f.name }));
+    });
+    const intro = `<div class="card" style="max-width:900px"><h3>🕰 Time Machine — observed runs</h3>
+      <p class="note" style="font-size:13px;line-height:1.6;color:var(--text2)">Each imported job log is one <b>observed run</b>: what actually happened on the machine, not what the JCL promises. Timestamps are not parsed and log formats vary per site, so runs are shown in upload order — nothing is guessed. Click any step to open the exact log line as evidence.</p></div>`;
+    if (!runs.length)
+      return `${intro}<div class="card" style="max-width:680px">${emptyState('🕰','No job log imported','Upload SDSF/SAR job logs (.log) — they are detected automatically. The Time Machine then shows each observed run: real return codes, abends and flushes per step, and the chronic failures across runs.')}</div>`;
+    const statusOf = r => {
+      if (r.steps.some(s => s.abend)) return { tag: 'ABEND', color: 'var(--red,#ef4444)' };
+      if (r.steps.some(s => s.flushed)) return { tag: 'FLUSH', color: 'var(--yellow,#fbbf24)' };
+      const bad = r.steps.some(s => (s.rc || 0) > 4) || (r.jobRc || 0) > 4;
+      return bad ? { tag: 'RC>4', color: 'var(--yellow,#fbbf24)' } : { tag: 'OK', color: 'var(--green,#34d399)' };
+    };
+    const nAbend = runs.filter(r => statusOf(r).tag === 'ABEND').length;
+    const nFlush = runs.filter(r => statusOf(r).tag === 'FLUSH').length;
+    const maxRc = Math.max(0, ...runs.flatMap(r => r.steps.map(s => s.rc || 0)), ...runs.map(r => r.jobRc || 0));
+    const chips = `<div style="display:flex;gap:10px;flex-wrap:wrap;margin:10px 0">
+      <span class="pill" style="border:1px solid var(--border2)">${runs.length} run${runs.length>1?'s':''}</span>
+      <span class="pill" style="border:1px solid var(--border2)">${new Set(runs.map(r=>r.job)).size} job${new Set(runs.map(r=>r.job)).size>1?'s':''}</span>
+      <span class="pill" style="border:1px solid var(--red,#ef4444);color:var(--red,#ef4444)">${nAbend} abend${nAbend===1?'':'s'}</span>
+      <span class="pill" style="border:1px solid var(--yellow,#fbbf24);color:var(--yellow,#fbbf24)">${nFlush} flush${nFlush===1?'':'es'}</span>
+      <span class="pill" style="border:1px solid var(--border2)">max RC ${maxRc}</span></div>`;
+    const frieze = `<div class="card" style="max-width:900px"><h3>Runs (upload order)</h3>
+      ${runs.map((r,i)=>{ const st = statusOf(r);
+        return `<div style="display:flex;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid var(--border)">
+          <span class="pill mono" style="border:1px solid ${st.color};color:${st.color};min-width:64px;text-align:center">${st.tag}</span>
+          <span class="mono" style="font-weight:bold;min-width:90px">${esc(r.job)}</span>
+          <span class="note" style="min-width:130px">${esc(r.file)}</span>
+          <span style="display:flex;gap:6px;flex-wrap:wrap">${r.steps.length ? r.steps.map(s=>{
+            const c = s.abend ? 'var(--red,#ef4444)' : s.flushed ? 'var(--yellow,#fbbf24)' : (s.rc||0) > 4 ? 'var(--yellow,#fbbf24)' : 'var(--text2)';
+            const lbl = s.abend ? 'ABEND=' + s.abend : s.flushed ? 'FLUSH' : 'RC=' + (s.rc == null ? '?' : String(s.rc).padStart(4,'0'));
+            return `<span class="pill mono" style="cursor:pointer;border:1px solid var(--border2);color:${c}" title="Open evidence" data-f="${esc(r.file)}" data-s="${esc(s.name)}" onclick="jumpToEvidence(this.dataset.f,this.dataset.s)">${esc(lbl)} · ${esc(s.name)}</span>`;
+          }).join('') : '<span class="note">no step status recognized in this log</span>'}</span></div>`;
+      }).join('')}</div>`;
+    // Chronic failures: aggregate abend/flush/rc>4 by job.step across runs
+    const chronic = {};
+    runs.forEach(r => r.steps.forEach(s => {
+      const bad = s.abend || s.flushed || (s.rc || 0) > 4;
+      if (!bad) return;
+      const key = r.job + '.' + s.name;
+      if (!chronic[key]) chronic[key] = { job: r.job, step: s.name, n: 0, kinds: new Set() };
+      chronic[key].n++;
+      if (s.abend) chronic[key].kinds.add('ABEND=' + s.abend);
+      else if (s.flushed) chronic[key].kinds.add('FLUSH');
+      else chronic[key].kinds.add('RC=' + s.rc);
+    }));
+    const cList = Object.values(chronic).sort((a,b)=>b.n-a.n);
+    const chronicCard = cList.length
+      ? `<div class="card" style="max-width:900px"><h3>🔥 Chronic failures</h3>
+         <p class="note" style="font-size:13px;color:var(--text2)">Steps that failed at least once across the imported runs. One observed run is one data point — this is a question to investigate, not a verdict.</p>
+         <table class="tbl"><tr><th>Job.step</th><th>Failures</th><th>Kinds observed</th></tr>
+         ${cList.map(c=>`<tr><td class="mono">${esc(c.job)}.${esc(c.step)}</td><td>${c.n}</td><td class="note">${[...c.kinds].map(esc).join(', ')}</td></tr>`).join('')}</table></div>`
+      : `<div class="card" style="max-width:900px"><h3>✅ No chronic failures</h3><p class="note">Every observed step ended with RC ≤ 4 and no abend, across all imported runs.</p></div>`;
+    return intro + chips + frieze + chronicCard;
+  },
+
   history: () => {
     const intro = `<div class="card" style="max-width:900px"><h3>🕰 History — the living graph</h3>
       <p class="note" style="font-size:13px;line-height:1.6;color:var(--text2)">Each analysis build is recorded as a versioned snapshot (entities, relations, per-file content hashes). Select two snapshots to see what a change touched over time. Snapshots are derived from loaded content only — nothing is inferred. Limits: rename detection is not attempted (a renamed dataset = one removal + one addition); the last ${HISTORY_CAP} snapshots are kept; snapshots live in the local session, export the project to keep the files.</p></div>`;
@@ -331,7 +390,7 @@ const PANELS = {
           <button class="analyze-btn" style="width:auto;margin-top:6px" onclick="deltaClear('${k}')">✕ Clear</button>` : '<p class="note">No files yet.</p>'}
       </div>`;
     const edgeRow = (tag, color, e) => `
-      <div class="log"><span style="color:${color};font-weight:bold">${tag}</span> <span class="mono">${esc(dl(e.f))}</span> —${esc(e.k)}→ <span class="mono">${esc(dl(e.t))}</span> ${confBadge(e.c)}${e.ev && e.ev[0] ? ` <span class="note">(${esc(e.ev[0].file || '?')}:${e.ev[0].ln || '?'} ${esc(e.ev[0].note || '')})</span>` : ''}</div>`;
+      <div class="log"><span style="color:${color};font-weight:bold">${tag}</span> <span class="mono">${esc(dl(e.f))}</span> —${esc(e.k)}→ <span class="mono">${esc(dl(e.t))}</span> ${confBadge(e.c)}${e.ev && e.ev[0] ? ` <span class="note">(${evRef(e.ev[0].file || '?', e.ev[0].ln || '?', esc(e.ev[0].file || '?') + ':' + (e.ev[0].ln || '?') + ' ' + esc(e.ev[0].note || ''))})</span>` : ''}</div>`;
     const intro = `
       <div class="card" style="max-width:900px"><h3>🔀 Version Diff — impact between two versions</h3>
         <p class="note" style="font-size:13px;line-height:1.6;color:var(--text2)">Compare two versions of the same system: dependency relations that appear, disappear or persist — the reviewer view for a change review. The comparison is <b>model-level</b> (nodes + relations, each with its file/line evidence) — not a text diff. Rename detection is not attempted: a renamed dataset appears as one removal plus one addition. Nothing is invented: every relation keeps the evidence from the side where it appears.</p></div>`;
@@ -441,9 +500,11 @@ const PANELS = {
     if (!state.loaded) return emptyState('📄','No source loaded','Select a file from the list to view its syntax-highlighted content.');
     if (state.srcIdx==null || !state.files[state.srcIdx]) state.srcIdx = 0;
     const f = state.files[state.srcIdx];
+    const hlLine = +state._hlLine || null;
     return `
-    <div class="toolbar">${state.files.map((x,i)=>`<span class="subtab ${i===state.srcIdx?'active':''}" onclick="state.srcIdx=${i};renderContent()">${esc(x.name)}</span>`).join('')}</div>
-    <div class="codeblock">${hl(firstLines(f.text, 300))}</div>`;
+    <div class="toolbar">${state.files.map((x,i)=>`<span class="subtab ${i===state.srcIdx?'active':''}" onclick="state.srcIdx=${i};state._hlLine=null;renderContent()">${esc(x.name)}</span>`).join('')}</div>
+    ${hlLine ? `<p class="note" style="margin-bottom:6px">⚖ Evidence: line <b class="mono">${hlLine}</b> highlighted in <b class="mono">${esc(f.name)}</b> — from Evidence mode (click any evidence reference anywhere in the app).</p>` : ''}
+    <div class="codeblock" style="max-height:70vh;overflow:auto">${srcWithLines(f.text, hlLine)}</div>`;
   },
 
   copybooks: () => {
@@ -458,7 +519,7 @@ const PANELS = {
         <tr><th>Copybook</th><th>Used by</th><th>Evidence</th></tr>
         ${cpyNodes.map(c=>{
           const eds = m.rev[c.id]||[];
-          return `<tr><td>${esc(c.name)}</td><td>${eds.map(e=>esc(nodeLabel(e.f))).join('<br>')||'—'}</td><td class="note">${eds.map(e=>esc(e.ev[0]?e.ev[0].file+' L'+e.ev[0].ln:'')).join('<br>')}</td></tr>`;
+          return `<tr><td>${esc(c.name)}</td><td>${eds.map(e=>esc(nodeLabel(e.f))).join('<br>')||'—'}</td><td class="note">${eds.map(e=>evRef(e.ev[0]&&e.ev[0].file, e.ev[0]&&e.ev[0].ln, e.ev[0]?e.ev[0].file+' L'+e.ev[0].ln:'')).join('<br>')}</td></tr>`;
         }).join('')}
       </table></div>`;
     }
@@ -549,12 +610,36 @@ function askSystem(){
   track('ask');
 }
 
+// ══════════════════ EVIDENCE JUMP ══════════════════
+// Jump from any evidence reference (map, impact, timeline, ask) to the exact
+// source line. For timeline step pills, `ln` is a step name: the first log
+// line mentioning that job/step is located on the fly.
+function jumpToEvidence(fileName, ln){
+  const idx = state.files.findIndex(f => f.name === fileName);
+  if (idx < 0) return;
+  let line = ln;
+  if (typeof line === 'string' && line && !/^\d+$/.test(line)){
+    // step-name form: locate the first line of that job's log mentioning the step
+    const f = state.files[idx];
+    const re = new RegExp('(?:^|\\s)(?:' + line.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ')\\s', 'i');
+    const lines = String(f.text || '').split(/\r?\n/);
+    const found = lines.findIndex(l => re.test(l) && /IEF142I|IEF450I|IEF453I|RC\s*=|RC\s*:|\$HASP/i.test(l));
+    line = found >= 0 ? found + 1 : null;
+  }
+  state.srcIdx = idx;
+  state._hlLine = line == null ? null : +line;
+  state.group = 'tech';
+  state.sub = 'source';
+  renderNav(); renderContent();
+  track('evidence_jump');
+}
+
 function askSystemHTML(q){
   const m = getModel();
   const byT = t => [...m.nodes.values()].filter(n => n.type === t);
   const nm = id => { const n = m.nodes.get(id); return n ? n.name : id; };
   const evLine = e => e.ev && e.ev[0]
-    ? '<span class="note">(' + esc(e.ev[0].file || '?') + ':' + (e.ev[0].ln || '?') + (e.ev[0].note ? ' — ' + esc(e.ev[0].note) : '') + ')</span>'
+    ? '<span class="note">(' + evRef(e.ev[0].file || '?', e.ev[0].ln || '?', esc(e.ev[0].file || '?') + ':' + (e.ev[0].ln || '?') + (e.ev[0].note ? ' — ' + esc(e.ev[0].note) : '')) + ')</span>'
     : '';
   const edgeList = (edges, verb, color, reverse) => edges.length
     ? edges.map(e => {
@@ -642,3 +727,20 @@ function askSystemHTML(q){
     '<p class="note">Try: "who reads <i>dataset</i>", "who writes <i>dataset</i>", "what breaks if I change <i>entity</i>", "dead code", "orphan programs".</p>'
   );
 }
+
+function renderNav(){
+  const g = NAV.find(n=>n.id===state.group);
+  document.getElementById('groups').innerHTML = NAV.map(n =>
+    `<div class="group ${n.id===state.group?'active':''}" onclick="switchGroup('${n.id}')"><span class="g-icon">${n.icon}</span>${n.label}</div>`
+  ).join('');
+  document.getElementById('subtabs').innerHTML = g.subs.map(s =>
+    `<div class="subtab ${s.id===state.sub?'active':''} ${s.hot?'hot':''}" onclick="switchSub('${s.id}')">${s.label}</div>`
+  ).join('');
+}
+function switchGroup(id){
+  state.group = id;
+  state.sub = NAV.find(n=>n.id===id).subs[0].id;
+  renderNav(); renderContent();
+}
+function switchSub(id){ state.sub = id; track('view_' + id); renderNav(); renderContent(); } // static view name only — no project content projected into telemetry
+
