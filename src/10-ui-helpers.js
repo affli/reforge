@@ -69,5 +69,21 @@ function firstLines(text, n){
   const l = text.split('\n');
   return (l.length>n ? l.slice(0,n).join('\n') + `\n… (${l.length} lines total)` : l.join('\n'));
 }
+// Source with line numbers + optional highlighted line (Evidence mode jump).
+// Honest cap: 5000 lines rendered; a note shows when truncated.
+function srcWithLines(text, hlLine){
+  const MAX = 5000;
+  const l = text.split('\n');
+  const cap = Math.min(l.length, Math.max(MAX, (hlLine||0) + 50));
+  let out = '';
+  for (let i = 0; i < cap; i++){
+    const hit = hlLine && (i + 1) === hlLine;
+    out += `<div id="src-ln-${i+1}" style="display:flex;${hit?'background:rgba(79,143,255,.22);outline:1px solid var(--accent);border-radius:3px':''}">`
+      + `<span class="note" style="width:52px;flex-shrink:0;text-align:right;padding-right:10px;user-select:none">${i+1}</span>`
+      + `<span style="flex:1;white-space:pre-wrap">${hl(l[i] == null ? '' : l[i])}</span></div>`;
+  }
+  if (l.length > cap) out += `<div class="note" style="margin-top:6px">… (${l.length - cap} more lines — use the file download in the left panel for the full content)</div>`;
+  return out;
+}
 
 // ══════════════════ 5b. ANTHROPIC API KEY (stockage local) ══════════════════

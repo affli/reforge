@@ -64,7 +64,13 @@ function opBadge(op){
 }
 function evHTML(ev){
   if (!ev || !ev.length) return '';
-  return `<div class="note" style="margin-top:4px;color:var(--text3)">${ev.map(e=>esc(e.file + ' L' + (e.ln||'?') + ': ' + e.note)).join(' · ')}</div>`;
+  return `<div class="note" style="margin-top:4px;color:var(--text3)">${ev.map(e=>evRef(e.file, e.ln, e.file + ' L' + (e.ln||'?') + ': ' + e.note)).join(' · ')}</div>`;
+}
+// Evidence reference: plain text by default; clickable in Evidence mode
+// (header toggle) — jumps to the exact line in Tech → Source.
+function evRef(file, ln, label){
+  if (!state.evidence || !file || ln == null) return esc(label || '');
+  return `<span class="mono" title="Evidence mode: click to open the source line" style="cursor:pointer;text-decoration:underline dotted;color:var(--accent)" data-f="${esc(file)}" data-l="${+ln}" onclick="jumpToEvidence(this.dataset.f,this.dataset.l)">${esc(label || (file + ' L' + ln))}</span>`;
 }
 const EDGE_VERB = { exec:'executes', contains:'contains step', read:'reads', write:'writes', update:'updates', unknown:'usage unclear', uses:'uses copybook', call:'calls', 'sql-read':'SELECTs', 'sql-write':'INSERTs/DELETEs', 'sql-update':'UPDATEs', perform:'PERFORMs', goto:'branches to (GO TO)', delete:'deletes records in' };
 function impNodeId(i){ const ns = [...getModel().nodes.values()].filter(n => n.type !== 'step'); return ns[+i] ? ns[+i].id : null; }

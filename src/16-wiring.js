@@ -1,3 +1,4 @@
+// ══════════════════ 10. WIRING ══════════════════
 
 const dz = document.getElementById('dz');
 const fi = document.getElementById('fileInput');
@@ -9,6 +10,14 @@ dz.addEventListener('drop', e => { handleFiles(e.dataTransfer.files); });
 document.getElementById('sampleBtn').onclick = loadSample;
 document.getElementById('analyzeBtn').onclick = analyze;
 document.getElementById('exportBtn').onclick = exportProject;
+document.getElementById('evidenceBtn').onclick = () => {
+  state.evidence = !state.evidence;
+  document.getElementById('evidenceBtn').textContent = state.evidence ? '⚖ Evidence: ON' : '⚖ Evidence';
+  document.getElementById('evidenceBtn').style.borderColor = state.evidence ? 'var(--accent)' : 'var(--border2)';
+  renderContent();
+  track('evidence_toggle');
+};
+
 document.getElementById('themeBtn').onclick = () => {
   document.body.classList.toggle('light');
   const light = document.body.classList.contains('light');
@@ -52,4 +61,3 @@ if (location.search.indexOf('selftest') >= 0){
     renderLeft(); renderNav(); renderContent();
   }
 })();
-</script>
