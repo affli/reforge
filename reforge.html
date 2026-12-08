@@ -761,32 +761,52 @@ function parseJobLog(text){
   const byJob = {};
   let cur = null; // last job seen ($HASP373) for the simplified form
   let recognized = 0;
-  const ensure = (job) => {
-    if (!job) return null;
-    if (!byJob[job]){ byJob[job] = { job, steps: [], jobRc: null }; LG.logs.push(byJob[job]); }
-    return byJob[job];
+  let lastTs = null; // most recent recognizable timestamp seen on any line
+  // Timestamp extraction — only well-known site formats, UTC assumed (TZ is not
+  // in the log). If nothing matches, ts stays null and the run keeps upload order.
+  const tsOf = (line) => {
+    let m;
+    if ((m = /(\d{2})\.(\d{2})\.(\d{2})\s+\S+\s+(\d{4})\.(\d{2})\.(\d{2})/.exec(line)))
+      return { ts: Date.UTC(+m[4], +m[5]-1, +m[6], +m[1], +m[2], +m[3]), raw: m[0] };
+    if ((m = /(\d{2})\.(\d{2})\.(\d{2})\s+\S+\s+(\d{2})\/(\d{2})\/(\d{2})/.exec(line)))
+      return { ts: Date.UTC(2000 + +m[6], +m[4]-1, +m[5], +m[1], +m[2], +m[3]), raw: m[0] };
+    if ((m = /(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2}))?/.exec(line)))
+      return { ts: Date.UTC(+m[1], +m[2]-1, +m[3], +m[4], +m[5], +(m[6]||0)), raw: m[0] };
+    return null;
   };
-  const setStep = (job, step, patch) => {
-    const J = ensure(job); if (!J || !step) return;
+  const ensure = (job, line) => {
+    if (!job) return null;
+    if (!byJob[job]){ byJob[job] = { job, steps: [], jobRc: null, ts: null, tsRaw: null }; LG.logs.push(byJob[job]); }
+    const J = byJob[job];
+    if (J.ts == null){
+      const t = (line && tsOf(line)) || lastTs;
+      if (t){ J.ts = t.ts; J.tsRaw = t.raw; }
+    }
+    return J;
+  };
+  const setStep = (job, step, patch, line) => {
+    const J = ensure(job, line); if (!J || !step) return;
     let s = J.steps.find(x => x.name === step);
     if (!s){ s = { name: step, rc: null, abend: null, flushed: false }; J.steps.push(s); }
     Object.assign(s, patch);
   };
   String(text || '').split(/\r?\n/).forEach(raw => {
     const line = raw.replace(/\s+$/, '');
+    const tsHit = tsOf(line);
+    if (tsHit) lastTs = tsHit;
     let m;
     if ((m = /(?:^|\s)IEF142I\s+(\S+)\s+(\S+).*COND CODE\s+(\d{1,8})/i.exec(line))){
-      recognized++; setStep(m[1].toUpperCase(), m[2].toUpperCase(), { rc: parseInt(m[3], 10) });
+      recognized++; setStep(m[1].toUpperCase(), m[2].toUpperCase(), { rc: parseInt(m[3], 10) }, line);
     } else if ((m = /(?:^|\s)IEF450I\s+(\S+)\s+(\S+).*ABEND=([A-Z0-9]+)(?:\s+U(\d+))?/i.exec(line))){
-      recognized++; setStep(m[1].toUpperCase(), m[2].toUpperCase(), { abend: (m[3] + (m[4] ? ' U' + m[4] : '')).toUpperCase() });
+      recognized++; setStep(m[1].toUpperCase(), m[2].toUpperCase(), { abend: (m[3] + (m[4] ? ' U' + m[4] : '')).toUpperCase() }, line);
     } else if (/IEF453I/i.test(line) && /FLUSH/i.test(line) && (m = /(?:^|\s)IEF453I\s+(\S+)\s+(\S+)/i.exec(line))){
-      recognized++; setStep(m[1].toUpperCase(), m[2].toUpperCase(), { flushed: true });
+      recognized++; setStep(m[1].toUpperCase(), m[2].toUpperCase(), { flushed: true }, line);
     } else if ((m = /\$HASP373\s+(\S+)\s+STARTED/i.exec(line))){
-      recognized++; cur = m[1].toUpperCase(); ensure(cur);
+      recognized++; cur = m[1].toUpperCase(); ensure(cur, line);
     } else if ((m = /\$HASP395\s+(\S+)\s+ENDED\s*-\s*RC\s*=\s*(\d{1,8})/i.exec(line))){
-      recognized++; cur = m[1].toUpperCase(); const J = ensure(cur); if (J) J.jobRc = parseInt(m[2], 10);
+      recognized++; cur = m[1].toUpperCase(); const J = ensure(cur, line); if (J) J.jobRc = parseInt(m[2], 10);
     } else if (cur && (m = /^\s*([A-Z][A-Z0-9@#$.\-]{0,7})\s+(?:-\s+)?RC\s*(?:=|:)?\s*(\d{1,8})\s*$/i.exec(line))){
-      recognized++; setStep(cur, m[1].toUpperCase(), { rc: parseInt(m[2], 10) });
+      recognized++; setStep(cur, m[1].toUpperCase(), { rc: parseInt(m[2], 10) }, line);
     }
   });
   if (!recognized) LG.warnings.push('job log uploaded but no JES/SDSF step status recognized — supported: IEF142I COND CODE, IEF450I ABEND, IEF453I flush, $HASP373/$HASP395, or STEP RC=nnnn (site-specific formats vary; nothing guessed)');
@@ -5004,6 +5024,76 @@ function runV2Tests(){
         return blocked && n === 1;
       } finally { window.gtag = g; if (t == null) localStorage.removeItem('reforge_telemetry'); else localStorage.setItem('reforge_telemetry', t); }
     })());
+    T('V2 V3 21.41: GA consent — default ON, opt-out persisted, toggleTelemetry flips the flag', (() => {
+      const t = localStorage.getItem('reforge_telemetry');
+      try {
+        localStorage.removeItem('reforge_telemetry');
+        const defOn = telemetryOn() === true;
+        localStorage.setItem('reforge_telemetry', '0');
+        const off = telemetryOn() === false;
+        toggleTelemetry();
+        const flipped = localStorage.getItem('reforge_telemetry') === '1' && telemetryOn() === true;
+        toggleTelemetry();
+        const flippedBack = localStorage.getItem('reforge_telemetry') === '0' && telemetryOn() === false;
+        return defOn && off && flipped && flippedBack;
+      } finally { if (t == null) localStorage.removeItem('reforge_telemetry'); else localStorage.setItem('reforge_telemetry', t); }
+    })());
+    T('V2 V3 21.42: System Map filter — case-insensitive, regex-special chars safe, empty shows all', (() => {
+      const bak = { files: state.files, loaded: state.loaded, entity: state.entity, sub: state.sub, _model: state._model };
+      try {
+        state.files = [mkJ21('P.JCL', ['//PJOB JOB (A),X','//S1 EXEC PGM=CBPAY100','//IN1 DD DSN=PAYROLL.A,DISP=SHR'].join('\n'))];
+        state.loaded = true; state._model = null; state.sub = 'map';
+        const all = svgMap('');
+        const upper = svgMap('PAYROLL');
+        // regex metacharacters must not throw; literal match simply finds nothing
+        const specialOk = (() => { try { return !svgMap('PAYROLL.(').includes('CBPAY100'); } catch(e){ return false; } })();
+        const mixed = svgMap('pAyRoLl');
+        return all.includes('PAYROLL.A') && all.includes('CBPAY100')
+          && upper.includes('PAYROLL.A') && !upper.includes('CBPAY100')
+          && mixed.includes('PAYROLL.A')
+          && specialOk;
+      } finally { state.files = bak.files; state.loaded = bak.loaded; state.entity = bak.entity; state.sub = bak.sub; state._model = bak._model; }
+    })());
+    T('V2 V3 21.43: job log timestamps — recognized site formats parsed (UTC), unknown = null, runs sorted chronologically', (() => {
+      // JES2 style: HH.MM.SS JOBxxxxx YYYY.MM.DD
+      const L1 = ['14.23.05 JOB00123 2026.12.08', '$HASP373 LJ1 STARTED - INIT 3 - CLASS A - SYS SC70',
+        'IEF142I LJ1 S1 - STEP WAS EXECUTED - COND CODE 0000'].join('\n');
+      // SDSF style: HH.MM.SS JOBxxxxx MM/DD/YY
+      const L2 = ['09.01.00 JOB00456 12/08/26', '$HASP373 LJ2 STARTED - INIT 4 - CLASS A - SYS SC70',
+        'IEF142I LJ2 S1 - STEP WAS EXECUTED - COND CODE 0004'].join('\n');
+      // No recognizable timestamp → null, honest
+      const L3 = ['$HASP373 LJ3 STARTED - INIT 5 - CLASS A - SYS SC70',
+        'IEF142I LJ3 S1 - STEP WAS EXECUTED - COND CODE 0000'].join('\n');
+      const lg1 = parseJobLog(L1), lg2 = parseJobLog(L2), lg3 = parseJobLog(L3);
+      const ts1 = lg1.logs[0] && lg1.logs[0].ts, ts2 = lg2.logs[0] && lg2.logs[0].ts, ts3 = lg3.logs[0] && lg3.logs[0].ts;
+      const parsed = ts1 === Date.UTC(2026, 11, 8, 14, 23, 5) && ts2 === Date.UTC(2026, 11, 8, 9, 1, 0) && ts3 == null;
+      // Timeline: LJ1 (14:23) must appear after LJ2 (09:01) even though LJ1 was uploaded first
+      const bak = { files: state.files, loaded: state.loaded, sub: state.sub, _model: state._model };
+      try {
+        const mk = (name, text) => { const f = { name, text }; f.lang = detectLang(name, text); f.parsed = { joblog: parseJobLog(text) }; return f; };
+        state.files = [mk('A.LOG', L1), mk('B.LOG', L2)];
+        state.loaded = true; state._model = null; state.sub = 'timeline';
+        const html = PANELS.timeline();
+        const i1 = html.indexOf('LJ1'), i2 = html.indexOf('LJ2');
+        return parsed && i2 >= 0 && i1 > i2 && html.indexOf('UTC') >= 0;
+      } finally { state.files = bak.files; state.loaded = bak.loaded; state.sub = bak.sub; state._model = bak._model; }
+    })());
+    T('V2 V3 21.44: Summary — SPOF dataset names carry evidence refs in Evidence mode, plain when off', (() => {
+      const J44 = ['//J1 JOB (A),X','//S1 EXEC PGM=PA1','//D1 DD DSN=CORE.MASTER,DISP=SHR',
+        '//J2 JOB (A),X','//S2 EXEC PGM=PA2','//D2 DD DSN=CORE.MASTER,DISP=SHR',
+        '//J3 JOB (A),X','//S3 EXEC PGM=PA3','//D3 DD DSN=CORE.MASTER,DISP=SHR'].join('\n');
+      const bak = { files: state.files, loaded: state.loaded, sub: state.sub, _model: state._model, evidence: state.evidence };
+      try {
+        state.files = [mkJ21('S.JCL', J44)];
+        state.loaded = true; state._model = null; state.sub = 'summary';
+        state.evidence = true;
+        const on = PANELS.summary();
+        state.evidence = false;
+        const off = PANELS.summary();
+        return on.indexOf('CORE.MASTER') >= 0 && on.indexOf('jumpToEvidence') >= 0
+          && off.indexOf('CORE.MASTER') >= 0 && off.indexOf('jumpToEvidence') < 0;
+      } finally { state.files = bak.files; state.loaded = bak.loaded; state.sub = bak.sub; state._model = bak._model; state.evidence = bak.evidence; }
+    })());
     T('V2 V3 21.16: job log SDSF/SAR — parseJobLog reconnait IEF142I/IEF450I/flush + detectLang', (() => {
       const LOG1 = ['$HASP373 LJ1 STARTED - INIT 3 - CLASS A - SYS SC70',
         'IEF142I LJ1 S1 - STEP WAS EXECUTED - COND CODE 0000',
@@ -6565,6 +6655,17 @@ function track(name){
   try { if (telemetryOn() && typeof window.gtag === 'function') window.gtag('event', name); } catch(e){}
 }
 
+// ── Telemetry consent (GA usage counters) ──
+// Default ON, persisted opt-out ('reforge_telemetry' = '0' blocks every event).
+// Only the FACT of a usage event is sent — never file names, code or analysis data.
+function telemetryOn(){ try { return localStorage.getItem('reforge_telemetry') !== '0'; } catch(e){ return false; } }
+function toggleTelemetry(){
+  let on = false;
+  try { on = telemetryOn(); localStorage.setItem('reforge_telemetry', on ? '0' : '1'); } catch(e){}
+  renderContent();
+  if (!on) track('telemetry_on'); // only the fact of re-enabling is counted
+}
+
 // ══════════════════ 6. PANNEAUX ══════════════════
 
 const PANELS = {
@@ -6799,13 +6900,17 @@ const PANELS = {
         ${chip(byT('job').length,'Jobs')}${chip(byT('prog').length,'Programs')}${chip(dsN.length,'Datasets')}
         ${chip(byT('cpy').length,'Copybooks')}${chip(tblN.length,'DB2 tables')}${chip(m.edges.length,'Relations')}
       </div>
-      ${spof.length ? `<p class="note" style="margin-bottom:8px"><b style="color:var(--text)">Single points of failure:</b> ${spof.map(s=>`<span class="mono">${esc(s.name)}</span> (${s.r} reader job${s.r>1?'s':''})`).join(' · ')}</p>` : ''}
+      ${spof.length ? `<p class="note" style="margin-bottom:8px"><b style="color:var(--text)">Single points of failure:</b> ${spof.map(s=>{
+        const eds = m.rev['ds|' + s.name] || []; const e = eds[0] && eds[0].ev && eds[0].ev[0];
+        const nm = e ? evRef(e.file, e.ln, s.name) : `<span class="mono">${esc(s.name)}</span>`;
+        return `${nm} (${s.r} reader job${s.r>1?'s':''})`;
+      }).join(' · ')}</p>` : ''}
       <p class="note" style="margin-bottom:4px"><b style="color:var(--text)">Start here:</b></p>
       <ul style="margin:0 0 4px 18px;font-size:13px;color:var(--text2);line-height:1.7">${prioHTML}</ul>
       <p class="note">Scoring is transparent: dead dataset +2, unused copybook +1, missing copybook +3, dynamic CALL +2, unclear dataset +1, external program +1, DB2 table +1. HIGH ≥ 15, MEDIUM ≥ 5. Signals come only from the code you uploaded — the map covers exactly what was analyzed, nothing more, nothing less.</p>
     </div>`;
     return `${exec}
-    ${summaryStoryHTML()}}
+    ${summaryStoryHTML()}
     <div class="grid2" style="max-width:760px">
       <div class="card"><h3>System overview</h3>
         <p class="note" style="font-size:13px;line-height:1.6;color:var(--text2)">
@@ -6856,10 +6961,17 @@ const PANELS = {
     const runs = [];
     state.files.forEach(f => {
       const logs = f.lang === 'JOBLOG' && f.parsed && f.parsed.joblog ? (f.parsed.joblog.logs || []) : [];
-      logs.forEach(l => runs.push({ job: l.job, steps: l.steps || [], jobRc: l.jobRc, file: f.name }));
+      logs.forEach(l => runs.push({ job: l.job, steps: l.steps || [], jobRc: l.jobRc, file: f.name, ts: l.ts == null ? null : l.ts, tsRaw: l.tsRaw || null }));
     });
+    // Chronological order when (and only when) timestamps were recognized;
+    // runs without a recognizable timestamp keep their upload order, after the dated ones.
+    const dated = runs.filter(r => r.ts != null).sort((a,b) => a.ts - b.ts);
+    const undated = runs.filter(r => r.ts == null);
+    if (dated.length && undated.length && dated.length !== runs.length) runs.splice(0, runs.length, ...dated, ...undated);
+    else if (dated.length && dated.length === runs.length) runs.splice(0, runs.length, ...dated);
+    const fmtTs = r => r.ts == null ? '' : new Date(r.ts).toISOString().replace('T',' ').slice(0,19) + ' UTC';
     const intro = `<div class="card" style="max-width:900px"><h3>🕰 Time Machine — observed runs</h3>
-      <p class="note" style="font-size:13px;line-height:1.6;color:var(--text2)">Each imported job log is one <b>observed run</b>: what actually happened on the machine, not what the JCL promises. Timestamps are not parsed and log formats vary per site, so runs are shown in upload order — nothing is guessed. Click any step to open the exact log line as evidence.</p></div>`;
+      <p class="note" style="font-size:13px;line-height:1.6;color:var(--text2)">Each imported job log is one <b>observed run</b>: what actually happened on the machine, not what the JCL promises. When a recognized site timestamp format is present (${runs.some(r=>r.ts!=null) ? 'recognized here — runs are ordered chronologically, shown in UTC' : 'none recognized — runs are shown in upload order, nothing is guessed'}). Click any step to open the exact log line as evidence.</p></div>`;
     if (!runs.length)
       return `${intro}<div class="card" style="max-width:680px">${emptyState('🕰','No job log imported','Upload SDSF/SAR job logs (.log) — they are detected automatically. The Time Machine then shows each observed run: real return codes, abends and flushes per step, and the chronic failures across runs.')}</div>`;
     const statusOf = r => {
@@ -6882,7 +6994,7 @@ const PANELS = {
         return `<div style="display:flex;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid var(--border)">
           <span class="pill mono" style="border:1px solid ${st.color};color:${st.color};min-width:64px;text-align:center">${st.tag}</span>
           <span class="mono" style="font-weight:bold;min-width:90px">${esc(r.job)}</span>
-          <span class="note" style="min-width:130px">${esc(r.file)}</span>
+          <span class="note" style="min-width:130px">${esc(r.file)}${r.ts != null ? `<br><span class="mono">${fmtTs(r)}</span>` : ''}</span>
           <span style="display:flex;gap:6px;flex-wrap:wrap">${r.steps.length ? r.steps.map(s=>{
             const c = s.abend ? 'var(--red,#ef4444)' : s.flushed ? 'var(--yellow,#fbbf24)' : (s.rc||0) > 4 ? 'var(--yellow,#fbbf24)' : 'var(--text2)';
             const lbl = s.abend ? 'ABEND=' + s.abend : s.flushed ? 'FLUSH' : 'RC=' + (s.rc == null ? '?' : String(s.rc).padStart(4,'0'));
@@ -7312,6 +7424,23 @@ function switchGroup(id){
 }
 function switchSub(id){ state.sub = id; track('view_' + id); renderNav(); renderContent(); } // static view name only — no project content projected into telemetry
 
+
+function renderNav(){
+  const g = NAV.find(n=>n.id===state.group);
+  document.getElementById('groups').innerHTML = NAV.map(n =>
+    `<div class="group ${n.id===state.group?'active':''}" onclick="switchGroup('${n.id}')"><span class="g-icon">${n.icon}</span>${n.label}</div>`
+  ).join('');
+  document.getElementById('subtabs').innerHTML = g.subs.map(s =>
+    `<div class="subtab ${s.id===state.sub?'active':''} ${s.hot?'hot':''}" onclick="switchSub('${s.id}')">${s.label}</div>`
+  ).join('');
+}
+function switchGroup(id){
+  state.group = id;
+  state.sub = NAV.find(n=>n.id===id).subs[0].id;
+  renderNav(); renderContent();
+}
+function switchSub(id){ state.sub = id; track('view_' + id); renderNav(); renderContent(); } // static view name only — no project content projected into telemetry
+
 // ══════════════════ 8. PANNEAU GAUCHE ══════════════════
 
 function fIcon(lang){ return lang==='JCL' ? '📄' : lang==='CPY' ? '📋' : lang==='CBL' ? '🖥' : lang==='REXX' ? '🦖' : '❓'; }
@@ -7460,6 +7589,7 @@ function toggleTelemetry(){
 }
 loadGtag();
 
+// ══════════════════ 10. WIRING ══════════════════
 // ══════════════════ 10. WIRING ══════════════════
 
 const dz = document.getElementById('dz');
