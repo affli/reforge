@@ -531,32 +531,52 @@ function parseJobLog(text){
   const byJob = {};
   let cur = null; // last job seen ($HASP373) for the simplified form
   let recognized = 0;
-  const ensure = (job) => {
-    if (!job) return null;
-    if (!byJob[job]){ byJob[job] = { job, steps: [], jobRc: null }; LG.logs.push(byJob[job]); }
-    return byJob[job];
+  let lastTs = null; // most recent recognizable timestamp seen on any line
+  // Timestamp extraction — only well-known site formats, UTC assumed (TZ is not
+  // in the log). If nothing matches, ts stays null and the run keeps upload order.
+  const tsOf = (line) => {
+    let m;
+    if ((m = /(\d{2})\.(\d{2})\.(\d{2})\s+\S+\s+(\d{4})\.(\d{2})\.(\d{2})/.exec(line)))
+      return { ts: Date.UTC(+m[4], +m[5]-1, +m[6], +m[1], +m[2], +m[3]), raw: m[0] };
+    if ((m = /(\d{2})\.(\d{2})\.(\d{2})\s+\S+\s+(\d{2})\/(\d{2})\/(\d{2})/.exec(line)))
+      return { ts: Date.UTC(2000 + +m[6], +m[4]-1, +m[5], +m[1], +m[2], +m[3]), raw: m[0] };
+    if ((m = /(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2}))?/.exec(line)))
+      return { ts: Date.UTC(+m[1], +m[2]-1, +m[3], +m[4], +m[5], +(m[6]||0)), raw: m[0] };
+    return null;
   };
-  const setStep = (job, step, patch) => {
-    const J = ensure(job); if (!J || !step) return;
+  const ensure = (job, line) => {
+    if (!job) return null;
+    if (!byJob[job]){ byJob[job] = { job, steps: [], jobRc: null, ts: null, tsRaw: null }; LG.logs.push(byJob[job]); }
+    const J = byJob[job];
+    if (J.ts == null){
+      const t = (line && tsOf(line)) || lastTs;
+      if (t){ J.ts = t.ts; J.tsRaw = t.raw; }
+    }
+    return J;
+  };
+  const setStep = (job, step, patch, line) => {
+    const J = ensure(job, line); if (!J || !step) return;
     let s = J.steps.find(x => x.name === step);
     if (!s){ s = { name: step, rc: null, abend: null, flushed: false }; J.steps.push(s); }
     Object.assign(s, patch);
   };
   String(text || '').split(/\r?\n/).forEach(raw => {
     const line = raw.replace(/\s+$/, '');
+    const tsHit = tsOf(line);
+    if (tsHit) lastTs = tsHit;
     let m;
     if ((m = /(?:^|\s)IEF142I\s+(\S+)\s+(\S+).*COND CODE\s+(\d{1,8})/i.exec(line))){
-      recognized++; setStep(m[1].toUpperCase(), m[2].toUpperCase(), { rc: parseInt(m[3], 10) });
+      recognized++; setStep(m[1].toUpperCase(), m[2].toUpperCase(), { rc: parseInt(m[3], 10) }, line);
     } else if ((m = /(?:^|\s)IEF450I\s+(\S+)\s+(\S+).*ABEND=([A-Z0-9]+)(?:\s+U(\d+))?/i.exec(line))){
-      recognized++; setStep(m[1].toUpperCase(), m[2].toUpperCase(), { abend: (m[3] + (m[4] ? ' U' + m[4] : '')).toUpperCase() });
+      recognized++; setStep(m[1].toUpperCase(), m[2].toUpperCase(), { abend: (m[3] + (m[4] ? ' U' + m[4] : '')).toUpperCase() }, line);
     } else if (/IEF453I/i.test(line) && /FLUSH/i.test(line) && (m = /(?:^|\s)IEF453I\s+(\S+)\s+(\S+)/i.exec(line))){
-      recognized++; setStep(m[1].toUpperCase(), m[2].toUpperCase(), { flushed: true });
+      recognized++; setStep(m[1].toUpperCase(), m[2].toUpperCase(), { flushed: true }, line);
     } else if ((m = /\$HASP373\s+(\S+)\s+STARTED/i.exec(line))){
-      recognized++; cur = m[1].toUpperCase(); ensure(cur);
+      recognized++; cur = m[1].toUpperCase(); ensure(cur, line);
     } else if ((m = /\$HASP395\s+(\S+)\s+ENDED\s*-\s*RC\s*=\s*(\d{1,8})/i.exec(line))){
-      recognized++; cur = m[1].toUpperCase(); const J = ensure(cur); if (J) J.jobRc = parseInt(m[2], 10);
+      recognized++; cur = m[1].toUpperCase(); const J = ensure(cur, line); if (J) J.jobRc = parseInt(m[2], 10);
     } else if (cur && (m = /^\s*([A-Z][A-Z0-9@#$.\-]{0,7})\s+(?:-\s+)?RC\s*(?:=|:)?\s*(\d{1,8})\s*$/i.exec(line))){
-      recognized++; setStep(cur, m[1].toUpperCase(), { rc: parseInt(m[2], 10) });
+      recognized++; setStep(cur, m[1].toUpperCase(), { rc: parseInt(m[2], 10) }, line);
     }
   });
   if (!recognized) LG.warnings.push('job log uploaded but no JES/SDSF step status recognized — supported: IEF142I COND CODE, IEF450I ABEND, IEF453I flush, $HASP373/$HASP395, or STEP RC=nnnn (site-specific formats vary; nothing guessed)');

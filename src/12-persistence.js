@@ -454,4 +454,15 @@ function track(name){
   try { if (telemetryOn() && typeof window.gtag === 'function') window.gtag('event', name); } catch(e){}
 }
 
+// ── Telemetry consent (GA usage counters) ──
+// Default ON, persisted opt-out ('reforge_telemetry' = '0' blocks every event).
+// Only the FACT of a usage event is sent — never file names, code or analysis data.
+function telemetryOn(){ try { return localStorage.getItem('reforge_telemetry') !== '0'; } catch(e){ return false; } }
+function toggleTelemetry(){
+  let on = false;
+  try { on = telemetryOn(); localStorage.setItem('reforge_telemetry', on ? '0' : '1'); } catch(e){}
+  renderContent();
+  if (!on) track('telemetry_on'); // only the fact of re-enabling is counted
+}
+
 // ══════════════════ 6. PANNEAUX ══════════════════
