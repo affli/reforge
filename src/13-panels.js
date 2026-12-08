@@ -231,13 +231,17 @@ const PANELS = {
         ${chip(byT('job').length,'Jobs')}${chip(byT('prog').length,'Programs')}${chip(dsN.length,'Datasets')}
         ${chip(byT('cpy').length,'Copybooks')}${chip(tblN.length,'DB2 tables')}${chip(m.edges.length,'Relations')}
       </div>
-      ${spof.length ? `<p class="note" style="margin-bottom:8px"><b style="color:var(--text)">Single points of failure:</b> ${spof.map(s=>`<span class="mono">${esc(s.name)}</span> (${s.r} reader job${s.r>1?'s':''})`).join(' · ')}</p>` : ''}
+      ${spof.length ? `<p class="note" style="margin-bottom:8px"><b style="color:var(--text)">Single points of failure:</b> ${spof.map(s=>{
+        const eds = m.rev['ds|' + s.name] || []; const e = eds[0] && eds[0].ev && eds[0].ev[0];
+        const nm = e ? evRef(e.file, e.ln, s.name) : `<span class="mono">${esc(s.name)}</span>`;
+        return `${nm} (${s.r} reader job${s.r>1?'s':''})`;
+      }).join(' · ')}</p>` : ''}
       <p class="note" style="margin-bottom:4px"><b style="color:var(--text)">Start here:</b></p>
       <ul style="margin:0 0 4px 18px;font-size:13px;color:var(--text2);line-height:1.7">${prioHTML}</ul>
       <p class="note">Scoring is transparent: dead dataset +2, unused copybook +1, missing copybook +3, dynamic CALL +2, unclear dataset +1, external program +1, DB2 table +1. HIGH ≥ 15, MEDIUM ≥ 5. Signals come only from the code you uploaded — the map covers exactly what was analyzed, nothing more, nothing less.</p>
     </div>`;
     return `${exec}
-    ${summaryStoryHTML()}}
+    ${summaryStoryHTML()}
     <div class="grid2" style="max-width:760px">
       <div class="card"><h3>System overview</h3>
         <p class="note" style="font-size:13px;line-height:1.6;color:var(--text2)">
@@ -288,10 +292,17 @@ const PANELS = {
     const runs = [];
     state.files.forEach(f => {
       const logs = f.lang === 'JOBLOG' && f.parsed && f.parsed.joblog ? (f.parsed.joblog.logs || []) : [];
-      logs.forEach(l => runs.push({ job: l.job, steps: l.steps || [], jobRc: l.jobRc, file: f.name }));
+      logs.forEach(l => runs.push({ job: l.job, steps: l.steps || [], jobRc: l.jobRc, file: f.name, ts: l.ts == null ? null : l.ts, tsRaw: l.tsRaw || null }));
     });
+    // Chronological order when (and only when) timestamps were recognized;
+    // runs without a recognizable timestamp keep their upload order, after the dated ones.
+    const dated = runs.filter(r => r.ts != null).sort((a,b) => a.ts - b.ts);
+    const undated = runs.filter(r => r.ts == null);
+    if (dated.length && undated.length && dated.length !== runs.length) runs.splice(0, runs.length, ...dated, ...undated);
+    else if (dated.length && dated.length === runs.length) runs.splice(0, runs.length, ...dated);
+    const fmtTs = r => r.ts == null ? '' : new Date(r.ts).toISOString().replace('T',' ').slice(0,19) + ' UTC';
     const intro = `<div class="card" style="max-width:900px"><h3>🕰 Time Machine — observed runs</h3>
-      <p class="note" style="font-size:13px;line-height:1.6;color:var(--text2)">Each imported job log is one <b>observed run</b>: what actually happened on the machine, not what the JCL promises. Timestamps are not parsed and log formats vary per site, so runs are shown in upload order — nothing is guessed. Click any step to open the exact log line as evidence.</p></div>`;
+      <p class="note" style="font-size:13px;line-height:1.6;color:var(--text2)">Each imported job log is one <b>observed run</b>: what actually happened on the machine, not what the JCL promises. When a recognized site timestamp format is present (${runs.some(r=>r.ts!=null) ? 'recognized here — runs are ordered chronologically, shown in UTC' : 'none recognized — runs are shown in upload order, nothing is guessed'}). Click any step to open the exact log line as evidence.</p></div>`;
     if (!runs.length)
       return `${intro}<div class="card" style="max-width:680px">${emptyState('🕰','No job log imported','Upload SDSF/SAR job logs (.log) — they are detected automatically. The Time Machine then shows each observed run: real return codes, abends and flushes per step, and the chronic failures across runs.')}</div>`;
     const statusOf = r => {
@@ -314,7 +325,7 @@ const PANELS = {
         return `<div style="display:flex;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid var(--border)">
           <span class="pill mono" style="border:1px solid ${st.color};color:${st.color};min-width:64px;text-align:center">${st.tag}</span>
           <span class="mono" style="font-weight:bold;min-width:90px">${esc(r.job)}</span>
-          <span class="note" style="min-width:130px">${esc(r.file)}</span>
+          <span class="note" style="min-width:130px">${esc(r.file)}${r.ts != null ? `<br><span class="mono">${fmtTs(r)}</span>` : ''}</span>
           <span style="display:flex;gap:6px;flex-wrap:wrap">${r.steps.length ? r.steps.map(s=>{
             const c = s.abend ? 'var(--red,#ef4444)' : s.flushed ? 'var(--yellow,#fbbf24)' : (s.rc||0) > 4 ? 'var(--yellow,#fbbf24)' : 'var(--text2)';
             const lbl = s.abend ? 'ABEND=' + s.abend : s.flushed ? 'FLUSH' : 'RC=' + (s.rc == null ? '?' : String(s.rc).padStart(4,'0'));

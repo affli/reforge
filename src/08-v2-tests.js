@@ -1439,6 +1439,76 @@ function runV2Tests(){
         return blocked && n === 1;
       } finally { window.gtag = g; if (t == null) localStorage.removeItem('reforge_telemetry'); else localStorage.setItem('reforge_telemetry', t); }
     })());
+    T('V2 V3 21.41: GA consent — default ON, opt-out persisted, toggleTelemetry flips the flag', (() => {
+      const t = localStorage.getItem('reforge_telemetry');
+      try {
+        localStorage.removeItem('reforge_telemetry');
+        const defOn = telemetryOn() === true;
+        localStorage.setItem('reforge_telemetry', '0');
+        const off = telemetryOn() === false;
+        toggleTelemetry();
+        const flipped = localStorage.getItem('reforge_telemetry') === '1' && telemetryOn() === true;
+        toggleTelemetry();
+        const flippedBack = localStorage.getItem('reforge_telemetry') === '0' && telemetryOn() === false;
+        return defOn && off && flipped && flippedBack;
+      } finally { if (t == null) localStorage.removeItem('reforge_telemetry'); else localStorage.setItem('reforge_telemetry', t); }
+    })());
+    T('V2 V3 21.42: System Map filter — case-insensitive, regex-special chars safe, empty shows all', (() => {
+      const bak = { files: state.files, loaded: state.loaded, entity: state.entity, sub: state.sub, _model: state._model };
+      try {
+        state.files = [mkJ21('P.JCL', ['//PJOB JOB (A),X','//S1 EXEC PGM=CBPAY100','//IN1 DD DSN=PAYROLL.A,DISP=SHR'].join('\n'))];
+        state.loaded = true; state._model = null; state.sub = 'map';
+        const all = svgMap('');
+        const upper = svgMap('PAYROLL');
+        // regex metacharacters must not throw; literal match simply finds nothing
+        const specialOk = (() => { try { return !svgMap('PAYROLL.(').includes('CBPAY100'); } catch(e){ return false; } })();
+        const mixed = svgMap('pAyRoLl');
+        return all.includes('PAYROLL.A') && all.includes('CBPAY100')
+          && upper.includes('PAYROLL.A') && !upper.includes('CBPAY100')
+          && mixed.includes('PAYROLL.A')
+          && specialOk;
+      } finally { state.files = bak.files; state.loaded = bak.loaded; state.entity = bak.entity; state.sub = bak.sub; state._model = bak._model; }
+    })());
+    T('V2 V3 21.43: job log timestamps — recognized site formats parsed (UTC), unknown = null, runs sorted chronologically', (() => {
+      // JES2 style: HH.MM.SS JOBxxxxx YYYY.MM.DD
+      const L1 = ['14.23.05 JOB00123 2026.12.08', '$HASP373 LJ1 STARTED - INIT 3 - CLASS A - SYS SC70',
+        'IEF142I LJ1 S1 - STEP WAS EXECUTED - COND CODE 0000'].join('\n');
+      // SDSF style: HH.MM.SS JOBxxxxx MM/DD/YY
+      const L2 = ['09.01.00 JOB00456 12/08/26', '$HASP373 LJ2 STARTED - INIT 4 - CLASS A - SYS SC70',
+        'IEF142I LJ2 S1 - STEP WAS EXECUTED - COND CODE 0004'].join('\n');
+      // No recognizable timestamp → null, honest
+      const L3 = ['$HASP373 LJ3 STARTED - INIT 5 - CLASS A - SYS SC70',
+        'IEF142I LJ3 S1 - STEP WAS EXECUTED - COND CODE 0000'].join('\n');
+      const lg1 = parseJobLog(L1), lg2 = parseJobLog(L2), lg3 = parseJobLog(L3);
+      const ts1 = lg1.logs[0] && lg1.logs[0].ts, ts2 = lg2.logs[0] && lg2.logs[0].ts, ts3 = lg3.logs[0] && lg3.logs[0].ts;
+      const parsed = ts1 === Date.UTC(2026, 11, 8, 14, 23, 5) && ts2 === Date.UTC(2026, 11, 8, 9, 1, 0) && ts3 == null;
+      // Timeline: LJ1 (14:23) must appear after LJ2 (09:01) even though LJ1 was uploaded first
+      const bak = { files: state.files, loaded: state.loaded, sub: state.sub, _model: state._model };
+      try {
+        const mk = (name, text) => { const f = { name, text }; f.lang = detectLang(name, text); f.parsed = { joblog: parseJobLog(text) }; return f; };
+        state.files = [mk('A.LOG', L1), mk('B.LOG', L2)];
+        state.loaded = true; state._model = null; state.sub = 'timeline';
+        const html = PANELS.timeline();
+        const i1 = html.indexOf('LJ1'), i2 = html.indexOf('LJ2');
+        return parsed && i2 >= 0 && i1 > i2 && html.indexOf('UTC') >= 0;
+      } finally { state.files = bak.files; state.loaded = bak.loaded; state.sub = bak.sub; state._model = bak._model; }
+    })());
+    T('V2 V3 21.44: Summary — SPOF dataset names carry evidence refs in Evidence mode, plain when off', (() => {
+      const J44 = ['//J1 JOB (A),X','//S1 EXEC PGM=PA1','//D1 DD DSN=CORE.MASTER,DISP=SHR',
+        '//J2 JOB (A),X','//S2 EXEC PGM=PA2','//D2 DD DSN=CORE.MASTER,DISP=SHR',
+        '//J3 JOB (A),X','//S3 EXEC PGM=PA3','//D3 DD DSN=CORE.MASTER,DISP=SHR'].join('\n');
+      const bak = { files: state.files, loaded: state.loaded, sub: state.sub, _model: state._model, evidence: state.evidence };
+      try {
+        state.files = [mkJ21('S.JCL', J44)];
+        state.loaded = true; state._model = null; state.sub = 'summary';
+        state.evidence = true;
+        const on = PANELS.summary();
+        state.evidence = false;
+        const off = PANELS.summary();
+        return on.indexOf('CORE.MASTER') >= 0 && on.indexOf('jumpToEvidence') >= 0
+          && off.indexOf('CORE.MASTER') >= 0 && off.indexOf('jumpToEvidence') < 0;
+      } finally { state.files = bak.files; state.loaded = bak.loaded; state.sub = bak.sub; state._model = bak._model; state.evidence = bak.evidence; }
+    })());
     T('V2 V3 21.16: job log SDSF/SAR — parseJobLog reconnait IEF142I/IEF450I/flush + detectLang', (() => {
       const LOG1 = ['$HASP373 LJ1 STARTED - INIT 3 - CLASS A - SYS SC70',
         'IEF142I LJ1 S1 - STEP WAS EXECUTED - COND CODE 0000',
